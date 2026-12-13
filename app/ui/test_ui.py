@@ -514,3 +514,121 @@ def test_application_starts_and_answers(app):
     new =[b for b in app.sidebar.button if "New conversation" in b.label][0]
     new.click().run()
     assert not app.exception and "Ask questions about your documents" in " ".join(m.value for m in app.markdown)
+
+
+# ---------------------------------------------------------------------- Phase 5.1: ChromaDB backend
+def test_document_library_on_chroma(tmp_path):
+    from app.rag.vector_store import ChromaVectorStore
+
+    lib = DocumentLibrary(tmp_path / "docs", tmp_path / "chroma", max_mb=5, backend="chroma")
+    store = ChromaVectorStore(path=str(tmp_path / "chroma"))
+    try:
+        status = lib.index_status(store)
+        assert not status.ok
+        data = make_pdf(["Alpha page one", "Alpha page two"])
+        name, pages = lib.check_new("alpha.pdf", data)
+        lib.save(name, data)
+        status = lib.index_status(store)
+        assert not status.ok and "migrate_qdrant_to_chroma.py" in status.message  # empty Chroma index: migration hint
+        assert lib.append_to_index(pages, FakeEmbeddings(), store) == 2
+        assert lib.index_status(store).ok
+        beta = make_pdf(["Beta only page"])
+        name, pages = lib.check_new("beta.pdf", beta)
+        lib.save(name, beta)
+        lib.append_to_index(pages, FakeEmbeddings(), store)
+        assert sorted(store.ids()) == [0, 1, 2], "appending never overwrites existing points"
+        assert store.count_documents("beta.pdf") == 1
+        assert {(p["source"], p["page"]) for _, _, p in store.iter_points()} == {
+            ("alpha.pdf", 1), ("alpha.pdf", 2), ("beta.pdf", 1)}
+        assert lib.rebuild_index(FakeEmbeddings(), store) == 3 and lib.index_status(store).ok
+    finally:
+        store.close()
+
+
+def test_append_failure_removes_partial_points_on_chroma(tmp_path):
+    from app.rag.vector_store import ChromaVectorStore
+
+    lib = DocumentLibrary(tmp_path / "docs", tmp_path / "chroma", max_mb=5, backend="chroma")
+    store = ChromaVectorStore(path=str(tmp_path / "chroma"))
+    try:
+        pages = validate_pdf("a.pdf", make_pdf(["Alpha page one"]), 5)
+        lib.append_to_index(pages, FakeEmbeddings(), store)
+        original = store.add_documents
+
+        def half_then_fail(chunks, embeddings, start_id=0):
+            original(chunks[:1], embeddings[:1], start_id=start_id)
+            raise RuntimeError("disk full")
+
+        store.add_documents = half_then_fail
+        with pytest.raises(RuntimeError):
+            lib.append_to_index(validate_pdf("b.pdf", make_pdf(["Beta one", "Beta two"]), 5), FakeEmbeddings(), store)
+        assert store.ids() == [0], "a failed append leaves no partial document"
+    finally:
+        store.close()
+
+
+def test_config_selects_vector_backend(monkeypatch):
+    from app.rag.vector_store import VectorBackendError
+
+    for name in ("VECTOR_DB", "INSIGHTRAG_CHROMA_PATH", "INSIGHTRAG_QDRANT_PATH"):
+        monkeypatch.delenv(name, raising=False)
+    cfg = AppConfig.from_env(load_dotenv=False)
+    assert cfg.vector_db == "qdrant" and cfg.vector_path == Path("data/qdrant")
+    monkeypatch.setenv("VECTOR_DB", "chroma")
+    cfg = AppConfig.from_env(load_dotenv=False)
+    assert cfg.vector_db == "chroma" and cfg.vector_path == Path("data/chromadb") and cfg.vector_label == "ChromaDB"
+    assert cfg.public_dict()["Vector database (VECTOR_DB)"] == "ChromaDB"
+    monkeypatch.setenv("VECTOR_DB", "milvus")
+    with pytest.raises(VectorBackendError):
+        AppConfig.from_env(load_dotenv=False)
+    assert "qdrant" in explain_error(VectorBackendError("Unknown vector database 'milvus'. Set VECTOR_DB to 'qdrant' or 'chroma'."), cfg)
+
+
+def test_service_on_chroma_backend(tmp_path):
+    cfg = config_for(tmp_path)
+    cfg.vector_db, cfg.chroma_path = "chroma", tmp_path / "chroma"
+    built = {}
+
+    def builder(paths, store, embedding_model, options, model):
+        built["store"] = store
+        return FakeRAG([{"text": "annual report revenue europe"}])
+
+    svc = InsightService(cfg, complete=lambda p, o, m: "SELECT 1", rag_builder=builder, embedding_factory=FakeEmbeddings,
+                         ollama_client=FakeOllama())
+    try:
+        info = svc.add_document("report.pdf", make_pdf(["Total revenue was 120 million in 2025.", "Second page."]))
+        assert info["chunks"] == 2
+        health = svc.health(refresh=True)
+        assert health.vector_index.ok and "ChromaDB" in health.vector_index.message
+        assert health.documents.ok and health.documents.total_vectors == 2
+        assert built["store"].backend == "chroma" and (tmp_path / "chroma").is_dir()
+        assert not (tmp_path / "qdrant").exists(), "the Qdrant folder is not created when ChromaDB is selected"
+        assert svc.rebuild_index()["vectors"] == 2
+        assert svc.ask("What was total revenue in 2025 in the annual report?")["ok"]
+    finally:
+        svc.close()
+
+
+@pytest.mark.parametrize("backend", ["qdrant", "chroma"])
+def test_failed_rebuild_keeps_previous_index(tmp_path, backend):
+    """Embedding happens before the reset, so a rebuild that fails while embedding leaves the index usable."""
+
+    from app.rag.vector_store import create_vector_store
+
+    lib = DocumentLibrary(tmp_path / "docs", tmp_path / backend, max_mb=5, backend=backend)
+    store = create_vector_store(backend, tmp_path / backend)
+    try:
+        data = make_pdf(["Alpha page one", "Alpha page two"])
+        name, pages = lib.check_new("alpha.pdf", data)
+        lib.save(name, data)
+        lib.append_to_index(pages, FakeEmbeddings(), store)
+
+        class Interrupted(FakeEmbeddings):
+            def embed_documents(self, texts):
+                raise KeyboardInterrupt  # e.g. the app is stopped mid-rebuild
+
+        with pytest.raises(KeyboardInterrupt):
+            lib.rebuild_index(Interrupted(), store)
+        assert store.count_documents() == 2 and lib.index_status(store).ok
+    finally:
+        store.close()

@@ -39,6 +39,9 @@ def mocked_store(monkeypatch: pytest.MonkeyPatch):
         def create_collection(self, **kwargs):
             calls["create_collection"] = kwargs
 
+        def delete(self, **kwargs):
+            calls["delete_points"] = kwargs
+
         def delete_collection(self, **kwargs):
             calls["delete_collection"] = kwargs
             self.collections = []

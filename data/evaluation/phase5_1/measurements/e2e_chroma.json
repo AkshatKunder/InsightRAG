@@ -1,0 +1,207 @@
+{
+  "backend": "chroma",
+  "steps": [
+    {
+      "step": "health",
+      "ok": true,
+      "vector": "Local ChromaDB at C:\\Users\\aksha\\AppData\\Local\\Temp\\claude\\s\\762232854776\\scratchpad\\e2e\\chroma\\chromadb.",
+      "documents": "1 document(s), 781 indexed chunks.",
+      "tables": "3 table(s) loaded.",
+      "backend": "ChromaDB"
+    },
+    {
+      "step": "warm_up (document pipeline built)",
+      "ok": true,
+      "seconds": 25.2
+    },
+    {
+      "step": "document question",
+      "ok": true,
+      "route": "document",
+      "answer": "ArcelorMittal's total sales in 2025 were $61,352 million.",
+      "status": "SUPPORTED",
+      "pages": [
+        [
+          "annual_report.pdf",
+          95
+        ],
+        [
+          "annual_report.pdf",
+          101
+        ],
+        [
+          "annual_report.pdf",
+          203
+        ]
+      ],
+      "seconds": 9.0,
+      "error": null
+    },
+    {
+      "step": "SQL question",
+      "ok": true,
+      "sql": "SELECT region, SUM(revenue_usd) AS total_order_revenue FROM steel_orders_sample_orders JOIN steel_orders_sample_customers ON steel_orders_sample_orders.customer_id = steel_orders_sample_customers.customer_id GROUP BY region",
+      "route": "sql",
+      "answer": "The query returned 3 rows:\n- region Europe; total order revenue 22,914,750\n- region North America; total order revenue 27,715,000\n- region South America; total order revenue 19,447,300",
+      "status": null,
+      "pages": null,
+      "seconds": 1.3,
+      "error": null
+    },
+    {
+      "step": "hybrid question",
+      "ok": true,
+      "route": "hybrid",
+      "answer": "From the structured data (segment_kpis):\nResult: sales: 28,793.\n\nFrom the document (pages 172, 95):\nThe Europe sales figure in the annual report for 2025 is $28,793 million.",
+      "status": "SUPPORTED",
+      "pages": [
+        [
+          "annual_report.pdf",
+          95
+        ],
+        [
+          "annual_report.pdf",
+          172
+        ]
+      ],
+      "seconds": 2.8,
+      "error": null
+    },
+    {
+      "step": "PDF upload + incremental indexing",
+      "ok": true,
+      "seconds": 2.8,
+      "name": "orion_supplier_report.pdf",
+      "pages": 2,
+      "chunks": 2,
+      "document_search": "Ready."
+    },
+    {
+      "step": "index status after upload",
+      "ok": true,
+      "total": 783,
+      "documents": [
+        [
+          "annual_report.pdf",
+          781,
+          781
+        ],
+        [
+          "orion_supplier_report.pdf",
+          2,
+          2
+        ]
+      ]
+    },
+    {
+      "step": "duplicate refused: duplicate content under a new name",
+      "ok": true,
+      "message": "'copy.pdf' has the same content as 'orion_supplier_report.pdf', which is already in the library."
+    },
+    {
+      "step": "duplicate refused: existing file name",
+      "ok": true,
+      "message": "A document named 'orion_supplier_report.pdf' already exists. Rename the file to add it as a new document."
+    },
+    {
+      "step": "no file written for refused uploads",
+      "ok": true
+    },
+    {
+      "step": "multi-document retrieval (new PDF cited)",
+      "ok": true,
+      "cited": [
+        "orion_supplier_report.pdf",
+        "annual_report.pdf",
+        "annual_report.pdf"
+      ],
+      "route": "document",
+      "answer": "4250 tonnes.",
+      "status": "SUPPORTED",
+      "pages": [
+        [
+          "annual_report.pdf",
+          26
+        ],
+        [
+          "annual_report.pdf",
+          195
+        ],
+        [
+          "orion_supplier_report.pdf",
+          2
+        ]
+      ],
+      "seconds": 2.1,
+      "error": null
+    },
+    {
+      "step": "original document still answered after upload",
+      "ok": true,
+      "route": "document",
+      "answer": "ArcelorMittal's total sales in 2025 were $61,352 million.",
+      "status": "SUPPORTED",
+      "pages": [
+        [
+          "annual_report.pdf",
+          95
+        ],
+        [
+          "annual_report.pdf",
+          101
+        ],
+        [
+          "annual_report.pdf",
+          203
+        ]
+      ],
+      "seconds": 1.3,
+      "error": null
+    },
+    {
+      "step": "rebuild index (re-embeds library)",
+      "ok": true,
+      "seconds": 54.0,
+      "vectors": 783,
+      "document_search": "Ready."
+    },
+    {
+      "step": "ids after rebuild are 0..782 (no stale points)",
+      "ok": true,
+      "per_source": {
+        "annual_report.pdf": 781,
+        "orion_supplier_report.pdf": 2
+      }
+    },
+    {
+      "step": "multi-document retrieval after rebuild",
+      "ok": true,
+      "cited": [
+        "orion_supplier_report.pdf",
+        "annual_report.pdf",
+        "annual_report.pdf"
+      ],
+      "route": "document",
+      "answer": "4250 tonnes.",
+      "status": "SUPPORTED",
+      "pages": [
+        [
+          "annual_report.pdf",
+          26
+        ],
+        [
+          "annual_report.pdf",
+          195
+        ],
+        [
+          "orion_supplier_report.pdf",
+          2
+        ]
+      ],
+      "seconds": 1.3,
+      "error": null
+    }
+  ],
+  "passed": 15,
+  "total": 15
+}

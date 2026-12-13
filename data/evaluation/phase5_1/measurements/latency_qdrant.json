@@ -1,0 +1,49 @@
+{
+  "backend": "qdrant",
+  "repeats": 20,
+  "queries": 25,
+  "open_store_s": 0.211,
+  "first_search_ms": 6.31,
+  "store_search_top5": {
+    "n": 500,
+    "mean_ms": 4.022,
+    "p50_ms": 3.984,
+    "p95_ms": 4.495,
+    "max_ms": 5.493
+  },
+  "store_search_top50": {
+    "n": 500,
+    "mean_ms": 4.911,
+    "p50_ms": 4.842,
+    "p95_ms": 5.495,
+    "max_ms": 7.686
+  },
+  "count_by_source": {
+    "n": 20,
+    "mean_ms": 15.817,
+    "p50_ms": 15.604,
+    "p95_ms": 15.964,
+    "max_ms": 20.324
+  },
+  "vector_retrieval_incl_query_embedding_top50": {
+    "n": 25,
+    "mean_ms": 131.961,
+    "p50_ms": 151.397,
+    "p95_ms": 187.433,
+    "max_ms": 200.793
+  },
+  "hybrid_retrieval_top20_of_50": {
+    "n": 25,
+    "mean_ms": 106.93,
+    "p50_ms": 94.187,
+    "p95_ms": 180.354,
+    "max_ms": 201.086
+  },
+  "hybrid_plus_rerank": {
+    "n": 25,
+    "mean_ms": 5413.216,
+    "p50_ms": 5364.634,
+    "p95_ms": 6141.749,
+    "max_ms": 6165.274
+  }
+}

@@ -119,7 +119,7 @@ def sidebar(service: InsightService, store: ConversationStore, health) -> None:
 
         st.divider()
         with st.expander("⚙️ Settings & status"):
-            rows = [("Ollama", health.ollama), ("Model", health.model), ("Vector index", health.vector_index),
+            rows = [("Ollama", health.ollama), ("Model", health.model), (f"Vector index ({service.config.vector_label})", health.vector_index),
                     ("Document search", service.document_search_status()), ("Datasets", health.tables)]
             for name, status in rows:
                 st.markdown(f"{ui.status_dot(status.ok)} **{name}** <span class='irag-muted'>{status.message}</span>",
@@ -212,7 +212,11 @@ def chat_view(service: InsightService, store: ConversationStore, health) -> None
 def main() -> None:
     st.set_page_config(page_title="InsightRAG", page_icon="✨", layout="wide")
     st.markdown(ui.CSS, unsafe_allow_html=True)
-    service = get_service()
+    try:
+        service = get_service()
+    except ValueError as error:  # invalid configuration, e.g. an unknown VECTOR_DB value
+        st.error(str(error))
+        return
     if "conversations" not in st.session_state:
         st.session_state["conversations"] = ConversationStore()
     store: ConversationStore = st.session_state["conversations"]

@@ -4,8 +4,9 @@
   extractable text) before anything is written.
 * A file is never overwritten: a name that already exists, or identical content stored under another
   name, is refused.
-* Indexing reuses the existing ingestion pieces (``load_pdf``, ``chunk_pages``, ``EmbeddingModel``,
-  ``VectorStore``). A new PDF is appended to the collection with fresh point ids. A full rebuild
+* Indexing reuses the existing ingestion pieces (``load_pdf``, ``chunk_pages``, ``EmbeddingModel``) and
+  the selected vector store (``BaseVectorStore``: Qdrant or ChromaDB, Phase 5.1). A new PDF is appended
+  to the collection with fresh point ids. A full rebuild
   (``reset_collection`` + ``add_documents``, as in ``app.ingest``) runs only on request.
 * ``index_status`` compares the vector count per source with the chunk count of each library PDF, so a
   missing, partial or stale index is reported instead of being answered from silently.
@@ -98,9 +99,11 @@ def validate_pdf(filename: str, data: bytes, max_mb: int) -> list[dict]:
 
 
 class DocumentLibrary:
-    def __init__(self, documents_dir: Path | str, qdrant_path: Path | str, max_mb: int = 50):
+    def __init__(self, documents_dir: Path | str, index_path: Path | str, max_mb: int = 50, backend: str = "qdrant"):
         self.documents_dir = Path(documents_dir)
-        self.qdrant_path = Path(qdrant_path)
+        self.index_path = Path(index_path)
+        self.qdrant_path = self.index_path  # pre-5.1 name
+        self.backend = backend
         self.max_mb = max_mb
         self._cache: dict[tuple, tuple[str, int, int]] = {}  # (name, size, mtime) -> (sha, pages, chunks)
         self._pages: dict[tuple, list[dict]] = {}  # parsed text pages, shared with the retriever
@@ -151,15 +154,9 @@ class DocumentLibrary:
     # ------------------------------------------------------------------ index status
     @staticmethod
     def _count(store, source: str | None = None) -> int:
-        from qdrant_client.models import FieldCondition, Filter, MatchValue
-
-        from app.rag.vector_store import COLLECTION_NAME
-
-        names = [c.name for c in store.client.get_collections().collections]
-        if COLLECTION_NAME not in names:
+        if not store.collection_exists():
             return 0
-        flt = Filter(must=[FieldCondition(key="source", match=MatchValue(value=source))]) if source else None
-        return store.client.count(collection_name=COLLECTION_NAME, count_filter=flt, exact=True).count
+        return store.count_documents(source)
 
     def index_status(self, store) -> IndexStatus:
         """Vectors per document vs chunks per document, using an open ``VectorStore``."""
@@ -173,8 +170,12 @@ class DocumentLibrary:
         expected = sum(d.chunks for d in docs)
         missing = [d.name for d in docs if not d.indexed]
         if missing:
+            hint = ""
+            if total == 0 and getattr(store, "backend", "") == "chroma":
+                hint = (" To reuse the existing Qdrant embeddings instead, close the app and run "
+                        "`python scripts/migrate_qdrant_to_chroma.py`.")
             return IndexStatus(False, docs, total, "Not indexed (or partially indexed): " + ", ".join(missing)
-                               + ". Use 'Rebuild document index' in Settings.")
+                               + ". Use 'Rebuild document index' in Settings." + hint)
         if total != expected:
             return IndexStatus(False, docs, total, f"The index holds {total} vectors but the library has {expected} chunks "
                                "(vectors of removed documents?). Use 'Rebuild document index' in Settings.")
@@ -208,42 +209,38 @@ class DocumentLibrary:
     # ------------------------------------------------------------------ indexing
     @staticmethod
     def append_to_index(pages: list[dict], embedding_model, store) -> int:
-        """Embed and append one document's chunks (same payload as ``VectorStore.add_documents``)."""
-
-        from qdrant_client.models import PointStruct
-
-        from app.rag.vector_store import COLLECTION_NAME
+        """Embed and append one document's chunks (``add_documents`` with ids after the largest one)."""
 
         chunks = chunk_pages(pages)
         if not chunks:
             raise DocumentError("The document produced no text chunks.")
         store.create_collection()
-        start = DocumentLibrary._count(store)
+        start = store.next_id()  # never reuses an id, so no existing chunk is overwritten
         embeddings = embedding_model.embed_documents([c["text"] for c in chunks])
-        points = [PointStruct(id=start + i, vector=e.tolist(),
-                              payload={"text": c["text"], "source": c["source"], "page": c["page"]})
-                  for i, (c, e) in enumerate(zip(chunks, embeddings))]
         try:
-            store.client.upsert(collection_name=COLLECTION_NAME, points=points)
+            ids = store.add_documents(chunks, embeddings, start_id=start)
         except Exception:
-            from qdrant_client.models import PointIdsList
-
             try:  # leave no partial document behind
-                store.client.delete(collection_name=COLLECTION_NAME, points_selector=PointIdsList(points=[p.id for p in points]))
+                store.delete(list(range(start, start + len(chunks))))
             except Exception:
                 log.exception("Could not remove partially indexed points")
             raise
-        return len(points)
+        return len(ids)
 
     def rebuild_index(self, embedding_model, store) -> int:
-        """Re-index every library PDF from scratch (``reset_collection`` + ``add_documents``)."""
+        """Re-index every library PDF from scratch (``reset_collection`` + ``add_documents``).
+
+        All chunks are embedded *before* the collection is reset, so a rebuild that is interrupted or
+        fails while embedding (minutes for a large library) leaves the previous index in place.
+        """
 
         chunks = []
         for path in self.pdf_paths():
             chunks.extend(chunk_pages(self.pages(path)))
+        embeddings = embedding_model.embed_documents([c["text"] for c in chunks]) if chunks else []
         store.reset_collection()
         if chunks:
-            store.add_documents(chunks, embedding_model.embed_documents([c["text"] for c in chunks]))
+            store.add_documents(chunks, embeddings)
         return store.count_documents()
 
     def remove_file(self, name: str) -> None:

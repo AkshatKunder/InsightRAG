@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.rag.generator import MODEL_NAME
+from app.rag.vector_store import BACKEND_LABELS, DEFAULT_PATHS, resolve_backend
 from app.structured.ingestion import DEFAULT_DB, MAX_FILE_BYTES
 
 DETERMINISTIC_OPTIONS = {"temperature": 0, "seed": 42}
@@ -48,6 +49,8 @@ def _env_int(name: str, default: int) -> int:
 class AppConfig:
     documents_dir: Path = Path("data/documents")
     qdrant_path: Path = Path("data/qdrant")
+    chroma_path: Path = Path("data/chromadb")
+    vector_db: str = "qdrant"  # VECTOR_DB: "qdrant" (default) or "chroma"
     db_path: Path = DEFAULT_DB
     dataset_upload_dir: Path = Path("data/structured/uploads")
     model: str = MODEL_NAME
@@ -62,9 +65,12 @@ class AppConfig:
         if load_dotenv:
             _load_dotenv()
         deterministic = _env("INSIGHTRAG_DETERMINISTIC", "1").lower() not in ("0", "false", "no", "off")
+        vector_db = resolve_backend(os.environ.get("VECTOR_DB", ""))  # raises VectorBackendError if unknown
         return cls(
             documents_dir=Path(_env("INSIGHTRAG_DOCUMENTS_DIR", "data/documents")),
-            qdrant_path=Path(_env("INSIGHTRAG_QDRANT_PATH", "data/qdrant")),
+            qdrant_path=Path(_env("INSIGHTRAG_QDRANT_PATH", DEFAULT_PATHS["qdrant"])),
+            chroma_path=Path(_env("INSIGHTRAG_CHROMA_PATH", DEFAULT_PATHS["chroma"])),
+            vector_db=vector_db,
             db_path=Path(_env("INSIGHTRAG_DB_PATH", str(DEFAULT_DB))),
             dataset_upload_dir=Path(_env("INSIGHTRAG_DATASET_UPLOAD_DIR", "data/structured/uploads")),
             model=_env("INSIGHTRAG_MODEL", MODEL_NAME),
@@ -76,10 +82,21 @@ class AppConfig:
             generation_options=dict(DETERMINISTIC_OPTIONS) if deterministic else {},
         )
 
+    @property
+    def vector_path(self) -> Path:
+        """Index folder of the selected vector database."""
+
+        return self.chroma_path if self.vector_db == "chroma" else self.qdrant_path
+
+    @property
+    def vector_label(self) -> str:
+        return BACKEND_LABELS.get(self.vector_db, self.vector_db)
+
     def public_dict(self) -> dict:
         """Settings shown in the UI (paths and model names only; nothing sensitive)."""
 
-        return {"Documents folder": str(self.documents_dir), "Vector index (Qdrant, local)": str(self.qdrant_path),
+        return {"Documents folder": str(self.documents_dir), "Vector database (VECTOR_DB)": self.vector_label,
+                f"Vector index ({self.vector_label}, local)": str(self.vector_path),
                 "Structured database (SQLite)": str(self.db_path), "Dataset uploads": str(self.dataset_upload_dir),
                 "Ollama model": self.model, "Ollama host": redact_url(self.ollama_host),
                 "Max PDF size": f"{self.max_pdf_mb} MB", "Max dataset size": f"{self.max_dataset_mb} MB",

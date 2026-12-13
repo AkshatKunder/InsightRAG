@@ -15,10 +15,9 @@ class _Embedding(list):
 
 
 def _point(text: str, source: str, page: int, score: float, **extra):
-    return types.SimpleNamespace(
-        payload={"text": text, "source": source, "page": page, **extra},
-        score=score,
-    )
+    """A hit as returned by ``BaseVectorStore.search`` (any backend)."""
+    return {"id": 0, "text": text, "source": source, "page": page, "score": score,
+            "metadata": {"source": source, "page": page, **extra}}
 
 
 @pytest.fixture
@@ -31,20 +30,18 @@ def retriever_module(monkeypatch: pytest.MonkeyPatch):
             calls["embed_query"] = query
             return calls["embedding"]
 
-    class FakeClient:
-        def query_points(self, **kwargs):
-            calls["query_points"] = kwargs
-            return types.SimpleNamespace(points=calls["points"])
-
     class FakeVectorStore:
         def __init__(self):
-            self.client = FakeClient()
             calls["vector_store"] = self
+
+        def search(self, query_vector, top_k=5):
+            calls["search"] = {"query": query_vector, "limit": top_k}
+            return calls["points"]
 
     embeddings = types.ModuleType("app.rag.embeddings")
     embeddings.EmbeddingModel = FakeEmbeddingModel
     vector_store = types.ModuleType("app.rag.vector_store")
-    vector_store.VectorStore = FakeVectorStore
+    vector_store.create_vector_store = lambda *args, **kwargs: FakeVectorStore()
     monkeypatch.setitem(sys.modules, "app.rag.embeddings", embeddings)
     monkeypatch.setitem(sys.modules, "app.rag.vector_store", vector_store)
     monkeypatch.delitem(sys.modules, "app.rag.retriever", raising=False)
@@ -68,12 +65,7 @@ def test_embeds_query_and_requests_vector_search_with_top_k(retriever_module):
     retriever.search("employee count", top_k=7)
 
     assert calls["embed_query"] == "employee count"
-    assert calls["query_points"] == {
-        "collection_name": "insightrag_documents",
-        "query": [0.1, 0.2, 0.3],
-        "limit": 7,
-        "with_payload": True,
-    }
+    assert calls["search"] == {"query": [0.1, 0.2, 0.3], "limit": 7}
 
 
 def test_transforms_vector_points_and_preserves_result_metadata(retriever_module):
@@ -96,7 +88,7 @@ def test_forwards_empty_query_without_initializing_external_services(retriever_m
 
     assert module.Retriever().search("", top_k=1) == []
     assert calls["embed_query"] == ""
-    assert calls["query_points"]["limit"] == 1
+    assert calls["search"]["limit"] == 1
 
 
 def test_returns_empty_list_when_vector_store_has_no_matches(retriever_module):

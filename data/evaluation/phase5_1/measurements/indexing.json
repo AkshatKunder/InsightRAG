@@ -1,0 +1,40 @@
+{
+  "chunks": 781,
+  "pages": 291,
+  "load_and_chunk_s": 39.76,
+  "embedding_s": 334.21,
+  "backends": {
+    "qdrant": {
+      "write_781_vectors_s": [
+        6.249,
+        6.458,
+        6.602
+      ],
+      "write_mean_s": 6.437,
+      "append_100_vectors_s": [
+        0.806,
+        1.305,
+        0.758
+      ],
+      "append_mean_s": 0.956,
+      "disk_bytes": 5730870,
+      "end_to_end_estimate_s": 380.41
+    },
+    "chroma": {
+      "write_781_vectors_s": [
+        3.596,
+        2.147,
+        2.145
+      ],
+      "write_mean_s": 2.629,
+      "append_100_vectors_s": [
+        1.011,
+        1.047,
+        1.023
+      ],
+      "append_mean_s": 1.027,
+      "disk_bytes": 19729742,
+      "end_to_end_estimate_s": 376.61
+    }
+  }
+}

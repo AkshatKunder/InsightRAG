@@ -1,37 +1,33 @@
 from app.rag.embeddings import EmbeddingModel
-from app.rag.vector_store import VectorStore
+from app.rag.vector_store import create_vector_store
 
 
 class Retriever:
 
-    def __init__(self):
-        self.embedding_model = EmbeddingModel()
-        self.vector_store = VectorStore()
+    def __init__(self, vector_store=None, embedding_model=None):
+        self.embedding_model = embedding_model if embedding_model is not None else EmbeddingModel()
+        # Backend from VECTOR_DB (qdrant by default, or chroma); see app/rag/vector_store.py.
+        self.vector_store = vector_store if vector_store is not None else create_vector_store()
 
     def search(self, query, top_k=5):
         """
-        Search Qdrant for chunks semantically related to the query.
+        Search the vector store for chunks semantically related to the query.
         """
 
         # Convert question into an embedding
         query_embedding = self.embedding_model.embed_query(query)
 
-        # Search Qdrant
-        results = self.vector_store.client.query_points(
-            collection_name="insightrag_documents",
-            query=query_embedding.tolist(),
-            limit=top_k,
-            with_payload=True
-        ).points
+        # Nearest chunks; "score" is the cosine similarity for every backend
+        results = self.vector_store.search(query_embedding.tolist(), top_k=top_k)
 
         retrieved_chunks = []
 
         for result in results:
             retrieved_chunks.append({
-                "text": result.payload["text"],
-                "source": result.payload["source"],
-                "page": result.payload["page"],
-                "score": result.score
+                "text": result["text"],
+                "source": result["source"],
+                "page": result["page"],
+                "score": result["score"]
             })
 
         return retrieved_chunks

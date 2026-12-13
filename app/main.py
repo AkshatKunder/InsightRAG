@@ -11,6 +11,8 @@ def main():
     # hybrid retrieval (multi-hop aware) -> reranking -> scope-aware generation
     # -> evidence selection -> scope-aware citation validation.
     pipeline = build_pipeline()
+    store = pipeline.retriever.vector_retriever.vector_store
+    print(f"Vector database: {store.label} ({store.path}). Set VECTOR_DB=qdrant or VECTOR_DB=chroma to switch.")
 
     print("\nSystem ready.")
     print("Ask questions about the annual report.")
@@ -72,7 +74,7 @@ def main():
 
         print("\n" + "-" * 70 + "\n")
 
-    # Clean up Qdrant
+    # Close the vector store (releases the local Qdrant lock / ChromaDB files)
     pipeline.retriever.vector_retriever.vector_store.close()
 
 

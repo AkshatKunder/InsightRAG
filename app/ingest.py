@@ -1,13 +1,14 @@
-"""Build the local Qdrant index from a PDF.
+"""Build the local vector index from a PDF.
 
 Run from the project root:
 
     python -m app.ingest
     python -m app.ingest --pdf data/documents/annual_report.pdf --qdrant-path data/qdrant
+    python -m app.ingest --vector-db chroma            # ChromaDB at data/chromadb
 
-The collection is rebuilt from scratch on every run. Chunking uses the same
-defaults as ``HybridRetriever`` so vector and BM25 results refer to identical
-chunks and can be fused.
+The backend is ``--vector-db`` or ``$VECTOR_DB`` (``qdrant`` by default, or ``chroma``). The collection
+is rebuilt from scratch on every run. Chunking uses the same defaults as ``HybridRetriever`` so vector
+and BM25 results refer to identical chunks and can be fused.
 """
 
 from __future__ import annotations
@@ -23,12 +24,13 @@ DEFAULT_PDF_PATH = "data/documents/annual_report.pdf"
 DEFAULT_QDRANT_PATH = "data/qdrant"
 
 
-def ingest(pdf_path, qdrant_path=DEFAULT_QDRANT_PATH, embedding_model=None, vector_store=None):
+def ingest(pdf_path, qdrant_path=None, embedding_model=None, vector_store=None, backend=None):
     """
     Load, chunk, embed and store a PDF. Returns the number of stored vectors.
 
-    ``embedding_model`` and ``vector_store`` can be injected (e.g. in tests);
-    otherwise the production models are created here.
+    ``qdrant_path`` is the index folder of the selected backend (kept under its pre-5.1 name);
+    ``None`` uses the backend's default. ``embedding_model`` and ``vector_store`` can be injected
+    (e.g. in tests); otherwise the production models are created here.
     """
 
     pdf_path = Path(pdf_path)
@@ -49,9 +51,9 @@ def ingest(pdf_path, qdrant_path=DEFAULT_QDRANT_PATH, embedding_model=None, vect
 
     owns_store = vector_store is None
     if owns_store:
-        from app.rag.vector_store import VectorStore
+        from app.rag.vector_store import create_vector_store
 
-        vector_store = VectorStore(path=str(qdrant_path))
+        vector_store = create_vector_store(backend, qdrant_path)
 
     try:
         embeddings = embedding_model.embed_documents(
@@ -62,7 +64,8 @@ def ingest(pdf_path, qdrant_path=DEFAULT_QDRANT_PATH, embedding_model=None, vect
         vector_store.add_documents(chunks, embeddings)
 
         count = vector_store.count_documents()
-        print(f"Index ready: {count} vectors in {qdrant_path}")
+        where = getattr(vector_store, "path", None) or qdrant_path
+        print(f"Index ready: {count} vectors in {where}")
         return count
     finally:
         if owns_store:
@@ -70,16 +73,22 @@ def ingest(pdf_path, qdrant_path=DEFAULT_QDRANT_PATH, embedding_model=None, vect
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Index a PDF into the local Qdrant store.")
+    from app.rag.vector_store import BACKENDS
+
+    parser = argparse.ArgumentParser(description="Index a PDF into the local vector store.")
     parser.add_argument("--pdf", default=DEFAULT_PDF_PATH, help=f"PDF to index (default: {DEFAULT_PDF_PATH})")
+    parser.add_argument("--vector-db", choices=BACKENDS, default=None,
+                        help="Vector database (default: $VECTOR_DB, else qdrant)")
     parser.add_argument(
-        "--qdrant-path",
-        default=DEFAULT_QDRANT_PATH,
-        help=f"Local Qdrant directory (default: {DEFAULT_QDRANT_PATH})",
+        "--index-path", "--qdrant-path",
+        dest="index_path",
+        default=None,
+        help="Index folder (default: data/qdrant for Qdrant, data/chromadb for ChromaDB)",
     )
     args = parser.parse_args(argv)
 
-    ingest(args.pdf, args.qdrant_path)
+    extra = {"backend": args.vector_db} if args.vector_db else {}  # else $VECTOR_DB / qdrant
+    ingest(args.pdf, args.index_path, **extra)
 
 
 if __name__ == "__main__":

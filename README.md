@@ -11,8 +11,8 @@ your **CSV / Excel datasets**:
 * **Hybrid questions** that name both sources are split. Each part is answered by its own engine, and
   the findings are shown side by side.
 
-Everything runs locally: Ollama (`llama3.2:3b`), sentence-transformers models, embedded Qdrant and
-SQLite. No paid API is used.
+Everything runs locally: Ollama (`llama3.2:3b`), sentence-transformers models, an embedded vector
+database (Qdrant by default, or ChromaDB) and SQLite. No paid API is used.
 
 ## Architecture
 
@@ -29,16 +29,22 @@ SQLite. No paid API is used.
                │ Assistant.ask(question)   (existing, unchanged)                              │ uploads
 ┌──────────────▼──────────────────────────── app/structured/engine.py ─────┐   ┌──────────────▼────────────────────┐
 │ router.classify → "document" | "sql" | "hybrid" (split_hybrid)           │   │ PDF: load_pdf → chunk_pages →      │
-│                                                                          │   │      EmbeddingModel → Qdrant       │
+│                                                                          │   │      EmbeddingModel → vector store │
 │  RAGPipeline (app/rag/pipeline.py)          StructuredQA                 │   │ CSV/XLSX: ingestion.ingest_file →  │
-│  BM25 + vector (Qdrant) → RRF → rerank      NL→SQL (Ollama) → validate → │   │      SQLite (+ metadata tables)    │
+│  BM25 + vector store → RRF → rerank         NL→SQL (Ollama) → validate → │   │      SQLite (+ metadata tables)    │
 │  → Ollama answer → evidence selection       read-only execute (authorizer,│  └────────────────────────────────────┘
 │  → citation validation → abstention         timeout, row limit) → scope/ │
 │                                              period/share/ratio checks → │
 │                                              analytics + chart selection │
 └──────────────────────────────────────────────────────────────────────────┘
-        ▲ Ollama (local LLM)      ▲ data/qdrant (embedded)      ▲ data/structured/insightrag.db
+        ▲ Ollama (local LLM)      ▲ vector store (VECTOR_DB)    ▲ data/structured/insightrag.db
+                                  data/qdrant  or  data/chromadb
 ```
+
+Every vector operation goes through `BaseVectorStore` (`app/rag/vector_store.py`), with two adapters:
+`QdrantVectorStore` (default) and `ChromaVectorStore`. Both store the same chunk ids, 384-dimensional
+BGE vectors, chunk text and metadata (`source`, `page`), use cosine similarity, and return the same
+result shape, so BM25, RRF fusion, reranking, citation validation, SQL and hybrid answers are unchanged.
 
 The UI layer never routes questions, generates SQL or validates citations itself. It calls the existing
 `engine.Assistant` and only arranges its result: raw query rows versus values derived in Python, SQL,
@@ -51,14 +57,15 @@ charts, citations and claim checks.
   configuration, tests
 - `app/main.py`: document-only command-line loop
 - `app/assistant.py`: command line for documents + data (`--ingest`, `--ask`)
-- `app/ingest.py`: builds the Qdrant index from one PDF (command line)
+- `app/ingest.py`: builds the vector index from one PDF (command line, `--vector-db qdrant|chroma`)
 - `app/rag/`: loader, chunker, retrievers, reranker, generator, citation selection and validation
 - `app/structured/`: ingestion, schema, router, NL→SQL, SQL safety, scope/period/share checks, charts
 - `docs/structured_data.md`: details of the structured-data engine
 - `scripts/create_sample_datasets.py`: recreates the sample CSV/XLSX datasets
-- `data/evaluation/`: benchmark questions (reference data), the final Phase 4.3 evaluation report and the
-  Phase 5 implementation report
-- `data/documents/`: PDFs (not committed) · `data/qdrant/`: vector index (not committed) ·
+- `scripts/migrate_qdrant_to_chroma.py`: copies the Qdrant index into ChromaDB without re-embedding
+- `data/evaluation/`: benchmark questions (reference data), the final Phase 4.3 evaluation report, the
+  Phase 5 implementation report and the Phase 5.1 ChromaDB report
+- `data/documents/`: PDFs (not committed) · `data/qdrant/`, `data/chromadb/`: vector indexes (not committed) ·
   `data/structured/`: SQLite database and uploaded datasets (not committed)
 
 ## Prerequisites
@@ -93,11 +100,19 @@ ollama pull llama3.2:3b
 Ollama must be running (the desktop app, or `ollama serve`). The app checks the server and the model at
 start and shows their status under **Settings & status**.
 
-### Qdrant
+### Vector database (Qdrant or ChromaDB)
 
-No server is needed. Qdrant runs embedded and stores the index in a local folder (`data/qdrant` by
-default). An embedded Qdrant folder can be opened by **one process at a time**. Close
-`python -m app.main` / `python -m app.assistant` before starting the web app (and vice versa).
+No server is needed for either backend; both run embedded and store the index in a local folder.
+Choose one with the `VECTOR_DB` environment variable:
+
+| `VECTOR_DB` | Backend | Index folder |
+|---|---|---|
+| `qdrant` (default) | Qdrant, embedded (`qdrant-client`) | `data/qdrant` (`INSIGHTRAG_QDRANT_PATH`) |
+| `chroma` | ChromaDB `PersistentClient`, cosine distance | `data/chromadb` (`INSIGHTRAG_CHROMA_PATH`) |
+
+An embedded Qdrant folder can be opened by **one process at a time**. Close `python -m app.main` /
+`python -m app.assistant` before starting the web app (and vice versa). ChromaDB does not lock its
+folder, but run one writer at a time all the same.
 
 To build the index for a PDF from the command line (this replaces the existing collection):
 
@@ -105,7 +120,34 @@ To build the index for a PDF from the command line (this replaces the existing c
 python -m app.ingest --pdf data/documents/annual_report.pdf
 ```
 
+```bash
+python -m app.ingest --pdf data/documents/annual_report.pdf --vector-db chroma
+```
+
 In the web app, uploaded PDFs are added to the existing index without rebuilding it.
+
+#### Switching to ChromaDB
+
+Copy the existing Qdrant index into ChromaDB once. Embeddings are copied, not recomputed, and the
+Qdrant folder is only read. Close the web app first:
+
+```bash
+python scripts/migrate_qdrant_to_chroma.py
+```
+
+The script verifies every id, payload and vector and compares sample searches. It refuses to touch a
+non-empty ChromaDB collection unless `--overwrite` is given. Then start the app with ChromaDB
+(PowerShell):
+
+```powershell
+$env:VECTOR_DB = "chroma"; streamlit run app/streamlit_app.py
+```
+
+(macOS/Linux: `VECTOR_DB=chroma streamlit run app/streamlit_app.py`, or put `VECTOR_DB=chroma` in
+`.env`.) To go back, set `VECTOR_DB=qdrant` or remove the variable. The command-line tools read the
+same variable; `python -m app.assistant` also accepts `--vector-db chroma`. Instead of migrating you
+can rebuild the ChromaDB index from the PDFs (**Settings & status → Rebuild document index**, or
+`python -m app.ingest --vector-db chroma`), which re-embeds every chunk.
 
 ### Environment configuration
 
@@ -115,7 +157,9 @@ which is read with python-dotenv; existing variables take precedence. No API key
 | Variable | Default | Meaning |
 |---|---|---|
 | `INSIGHTRAG_DOCUMENTS_DIR` | `data/documents` | PDF library folder |
+| `VECTOR_DB` | `qdrant` | Vector database: `qdrant` or `chroma` |
 | `INSIGHTRAG_QDRANT_PATH` | `data/qdrant` | Embedded Qdrant folder |
+| `INSIGHTRAG_CHROMA_PATH` | `data/chromadb` | ChromaDB folder |
 | `INSIGHTRAG_DB_PATH` | `data/structured/insightrag.db` | SQLite database |
 | `INSIGHTRAG_DATASET_UPLOAD_DIR` | `data/structured/uploads` | Where uploaded CSV/XLSX files are kept |
 | `INSIGHTRAG_MODEL` | `llama3.2:3b` | Ollama model |
@@ -192,7 +236,8 @@ orders data", "in the segment KPI table").
 | "Cannot reach Ollama at …" | Start Ollama (`ollama serve` or the desktop app), or set `OLLAMA_HOST`; then **Settings & status → Re-check**. |
 | "The Ollama model '…' is not installed" | `ollama pull llama3.2:3b` (or the model in `INSIGHTRAG_MODEL`). |
 | "The local vector index is in use by another process" | Close `python -m app.main`, `python -m app.assistant` or a second app instance, then **Re-check**. Data questions keep working meanwhile. |
-| A document shows "not indexed" | **Settings & status → Rebuild document index**. |
+| A document shows "not indexed" | **Settings & status → Rebuild document index**. With `VECTOR_DB=chroma` and an empty ChromaDB folder, run `python scripts/migrate_qdrant_to_chroma.py` instead (no re-embedding). |
+| "Unknown vector database '…'" | Set `VECTOR_DB` to `qdrant` or `chroma`. |
 | "has no extractable text" | The PDF is scanned; run OCR first (not built in). |
 | A dataset upload says it is already loaded | Rename the file or tick **Replace existing dataset**. |
 | A data question is answered from the document | Name the table or data ("… in the orders data"). |
@@ -220,5 +265,6 @@ python -m pytest
 ```
 
 Tests marked `integration` load real models and are skipped by default; run them with
-`python -m pytest -m integration`. The application tests (`app/ui/test_ui.py`) use mocked backends and
+`python -m pytest -m integration`. `app/test_vector_backends.py` runs the same vector-store contract
+tests (and the migration tests) against both Qdrant and ChromaDB in temporary folders. The application tests (`app/ui/test_ui.py`) use mocked backends and
 need neither Ollama nor model downloads.

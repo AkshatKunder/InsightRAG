@@ -8,8 +8,9 @@ __pycache__/
 .DS_Store
 *.log
 
-# Local vector database
+# Local vector databases
 data/qdrant/
+data/chromadb/
 
 # Local/private documents
 data/documents/

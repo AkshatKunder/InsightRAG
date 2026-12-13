@@ -3,7 +3,8 @@
 The UI never routes, generates SQL or validates citations itself. Every question goes to the existing
 ``engine.Assistant.ask`` (router, ``StructuredQA``, ``RAGPipeline``). This service:
 
-* builds the backend lazily and keeps one Qdrant client open (local Qdrant locks its folder);
+* builds the backend lazily and keeps one vector store client open (Qdrant or ChromaDB, chosen with
+  ``VECTOR_DB``; local Qdrant locks its folder);
 * reports component health (Ollama, model, vector index, documents, tables) so features can be
   disabled with a reason instead of failing;
 * keeps structured questions available when document search is not, and says so;
@@ -69,6 +70,8 @@ def explain_error(error: BaseException, config: AppConfig) -> str:
     if isinstance(error, (ConnectionError, TimeoutError)) or name in ("ConnectError", "ConnectTimeout", "ReadTimeout"):
         return (f"Cannot reach Ollama at {redact_url(config.ollama_host)}. Start it (`ollama serve`, or open the Ollama app) and "
                 "try again.")
+    if type(error).__name__ == "VectorBackendError":
+        return text
     if "already accessed by another instance" in text:
         return ("The local vector index is in use by another process (e.g. `python -m app.main` or a second app "
                 "instance). Close it, then use 'Re-check' in Settings & status.")
@@ -82,7 +85,7 @@ class InsightService:
                  rag_builder: Callable[..., object] | None = None, store_factory: Callable[[str], object] | None = None,
                  embedding_factory: Callable[[], object] | None = None, ollama_client=None):
         self.config = config
-        self.documents = DocumentLibrary(config.documents_dir, config.qdrant_path, config.max_pdf_mb)
+        self.documents = DocumentLibrary(config.documents_dir, config.vector_path, config.max_pdf_mb, config.vector_db)
         self.datasets = DatasetManager(config.db_path, config.dataset_upload_dir, config.max_dataset_mb)
         self._complete_fn = complete
         self._rag_builder = rag_builder
@@ -121,11 +124,11 @@ class InsightService:
             return self._store
         try:
             if self._store_factory is not None:
-                self._store = self._store_factory(str(self.config.qdrant_path))
+                self._store = self._store_factory(str(self.config.vector_path))
             else:
-                from app.rag.vector_store import VectorStore
+                from app.rag.vector_store import create_vector_store
 
-                self._store = VectorStore(path=str(self.config.qdrant_path))
+                self._store = create_vector_store(self.config.vector_db, self.config.vector_path)
             self._store_error = None
         except Exception as error:  # locked folder, corrupted storage, ...
             log.warning("Vector index unavailable: %s", type(error).__name__)
@@ -175,7 +178,7 @@ class InsightService:
                 vector = ComponentStatus(False, self._store_error or "The vector index could not be opened.")
                 docs = IndexStatus(False, self.documents.documents(), None, "The vector index is unavailable.")
             else:
-                vector = ComponentStatus(True, f"Local Qdrant at {self.config.qdrant_path}.")
+                vector = ComponentStatus(True, f"Local {self.config.vector_label} at {self.config.vector_path}.")
                 try:
                     docs = self.documents.index_status(store)
                 except Exception as error:
@@ -221,7 +224,7 @@ class InsightService:
 
         if self._reranker is None:
             self._reranker = Reranker()
-        return build_library_pipeline(paths, self.config.qdrant_path, self.config.generation_options or None,
+        return build_library_pipeline(paths, self.config.vector_path, self.config.generation_options or None,
                                       model=self.config.model, embedding_model=self._embeddings(),
                                       reranker=self._reranker, vector_store=self._store,
                                       pages_by_source=self.documents.pages_by_source())

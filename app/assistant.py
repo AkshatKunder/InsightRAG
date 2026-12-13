@@ -4,6 +4,7 @@
     python -m app.assistant --schema
     python -m app.assistant                       # interactive
     python -m app.assistant --ask "What was the total order revenue per region in the orders table?"
+    python -m app.assistant --vector-db chroma    # document search on ChromaDB (or set VECTOR_DB=chroma)
 
 ``app/main.py`` (document-only RAG) is unchanged and still works.
 """
@@ -55,7 +56,13 @@ def main(argv=None) -> int:
     parser.add_argument("--schema", action="store_true", help="Print the discovered schema")
     parser.add_argument("--ask", help="Answer one question and exit")
     parser.add_argument("--no-rag", action="store_true", help="Structured data only (no document pipeline)")
+    parser.add_argument("--vector-db", choices=("qdrant", "chroma"),
+                        help="Vector database for document search (default: $VECTOR_DB, else qdrant)")
     args = parser.parse_args(argv)
+    if args.vector_db:
+        import os
+
+        os.environ["VECTOR_DB"] = args.vector_db  # read by app.rag.vector_store.create_vector_store
 
     for path in args.ingest or []:
         try:

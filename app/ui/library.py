@@ -4,7 +4,7 @@
 needed for several:
 
 * ``LibraryRetriever`` subclasses ``HybridRetriever``. Its chunks (and so its BM25 index) come from
-  every library PDF, and its vector store is opened at the configured Qdrant path. ``search`` (query
+  every library PDF, and its vector store (Qdrant or ChromaDB, ``VECTOR_DB``) is opened at the configured path. ``search`` (query
   expansion, BM25, vector search and weighted RRF) is inherited unchanged.
 * ``LibraryScopeIndex`` keeps one ``ScopeIndex`` per document, because chart values are keyed by page
   number and must not be mixed between documents.
@@ -26,7 +26,8 @@ from app.rag.loader import load_pdf
 
 class LibraryRetriever(HybridRetriever):
     def __init__(self, pdf_paths: Sequence[Path | str], qdrant_path: Path | str, embedding_model=None,
-                 vector_store=None, pages_by_source: Mapping[str, list] | None = None):
+                 vector_store=None, pages_by_source: Mapping[str, list] | None = None, backend: str | None = None):
+        # ``qdrant_path`` (pre-5.1 name) is the index folder of the selected backend.
         # HybridRetriever.__init__ is deliberately not called: it reads a single PDF and opens the default store.
         from app.rag.retriever import Retriever
 
@@ -48,9 +49,9 @@ class LibraryRetriever(HybridRetriever):
 
             embedding_model = EmbeddingModel()
         if vector_store is None:
-            from app.rag.vector_store import VectorStore
+            from app.rag.vector_store import create_vector_store
 
-            vector_store = VectorStore(path=str(qdrant_path))
+            vector_store = create_vector_store(backend, qdrant_path)
         self.vector_retriever = Retriever.__new__(Retriever)
         self.vector_retriever.embedding_model = embedding_model
         self.vector_retriever.vector_store = vector_store
