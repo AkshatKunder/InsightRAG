@@ -227,5 +227,7 @@ def render_response(response: dict, key: str, debug: bool = False) -> None:
         st.markdown(_text(view["answer"]))
     if debug:
         with st.expander("Routing details"):
-            st.json({"route": view["route"], "reason": view["routing_reason"],
-                     "signals": (response["result"].get("routing") or {}).get("signals")})
+            routing = response["result"].get("routing") or {}
+            st.json({"route": view["route"], "method": routing.get("method", "rules"), "reason": view["routing_reason"],
+                     "signals": routing.get("signals"), "llm": routing.get("llm"),
+                     "sql_fallback_to_document": routing.get("sql_fallback_to_document", False)})

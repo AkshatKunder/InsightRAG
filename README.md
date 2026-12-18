@@ -165,6 +165,7 @@ which is read with python-dotenv; existing variables take precedence. No API key
 | `INSIGHTRAG_MODEL` | `llama3.2:3b` | Ollama model |
 | `OLLAMA_HOST` | `http://localhost:11434` | Ollama server (read by the Ollama client) |
 | `INSIGHTRAG_DETERMINISTIC` | `1` | `1`: temperature 0, seed 42; `0`: Ollama defaults |
+| `INSIGHTRAG_LLM_ROUTER` | `0` | `1`: ask the local model to route questions the routing rules cannot place (see *Question routing*) |
 | `INSIGHTRAG_MAX_PDF_MB` | `50` | PDF upload limit |
 | `INSIGHTRAG_MAX_DATASET_MB` | `50` | Dataset upload limit (never above the ingestion limit of 50 MB) |
 
@@ -229,6 +230,48 @@ creates them in `data/structured/samples/`; upload them in the app):
 Questions about the data are recognised when they name the table or its columns or values ("in the
 orders data", "in the segment KPI table").
 
+### Question routing
+
+Each question is routed to the documents, the data or both before it is answered
+(`app/structured/router.py`). Deterministic rules look for references to the data (a table, dataset,
+sheet or column name, or a value that occurs only in the data) and to the report ("annual report",
+"the report", "document"…). When neither is found, the question goes to the documents.
+
+**Optional LLM fallback** (`app/structured/llm_router.py`, off by default). Turn on **Settings & status →
+LLM routing fallback**, set `INSIGHTRAG_LLM_ROUTER=1`, or pass `python -m app.assistant --llm-router`.
+The rules still decide every question they can place. Only when they find no signal at all is the local
+model asked to choose `document`, `sql` or `both`, from a short description of the tables (names,
+columns, example values) and of the indexed documents (name, pages, frequent terms). This costs one extra
+model call for those questions. An unusable reply keeps the rules' route. If the model
+chose `sql` and the data gives no answer, the documents are searched instead. SQL validation, read-only
+execution and citation checks apply whatever route was chosen. **Show routing details** shows the method
+(`rules` or `llm`), the signals and the model's reason.
+
+Routing benchmark (50 labelled questions, `data/evaluation/routing_benchmark_v1.json`):
+
+```bash
+python scripts/evaluate_routing.py              # rules only, rules + LLM fallback, LLM only (needs Ollama)
+python scripts/evaluate_routing.py --rules-only # no model calls
+```
+
+Results are written to `data/evaluation/routing/`. Measured with `llama3.2:3b` (temperature 0, seed 42):
+
+| Strategy | Routing accuracy | Model calls |
+|---|---|---|
+| Rules only (default) | 74% (37/50) | 0 |
+| Rules + LLM fallback | **86% (43/50)**: 6 questions fixed, none broken | 32 of 50 questions |
+| LLM only (reference) | 80% (40/50): 7 fixed, 4 that the rules got right broken | 50 |
+
+A warm model call took 0.85 s (median); the first call after Ollama starts loads the model (80 s in
+this run). The fallback mainly helps everyday-language data questions ("Who are our top three customers
+by revenue?"). The small model still sends some of them to the documents. Naming the data remains the
+reliable way to route a question to SQL.
+
+Tried and not adopted: adding date and number ranges to the table description (for example "Order date
+2024-01-01 to 2025-12-31") gave 84% instead of 86%. The questions about 2025 dates were still routed to
+the documents (`routing_results_v2ranges.md`). Both runs use the same benchmark written alongside the
+router, with no held-out set, so treat the figures as indicative.
+
 ## Troubleshooting
 
 | Symptom | Fix |
@@ -240,7 +283,7 @@ orders data", "in the segment KPI table").
 | "Unknown vector database '…'" | Set `VECTOR_DB` to `qdrant` or `chroma`. |
 | "has no extractable text" | The PDF is scanned; run OCR first (not built in). |
 | A dataset upload says it is already loaded | Rename the file or tick **Replace existing dataset**. |
-| A data question is answered from the document | Name the table or data ("… in the orders data"). |
+| A data question is answered from the document | Name the table or data ("… in the orders data"), or turn on **LLM routing fallback**. |
 | First start is slow | Expected once per server start (PDF parsing and model loading). |
 
 Application logs go to the terminal running Streamlit. They record routes, timings and error types, but

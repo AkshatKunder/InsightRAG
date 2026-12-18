@@ -412,13 +412,16 @@ class Assistant:
     """Routes each question to document RAG, SQL, or both."""
 
     def __init__(self, structured: StructuredQA, rag_answer: Callable[[str], dict] | None,
-                 document_vocabulary: Iterable[str] = ()):
+                 document_vocabulary: Iterable[str] = (), llm_router=None):
         self.structured = structured
         self.rag_answer = rag_answer
         self.document_vocabulary = set(document_vocabulary)
+        self.llm_router = llm_router  # optional llm_router.LLMRouter (off unless configured)
 
     def ask(self, question: str) -> dict:
         routing = classify(question, self.structured.schema, self.document_vocabulary)
+        if self.llm_router is not None:
+            routing = self.llm_router.refine(question, self.structured.schema, routing)
         route = routing["route"]
         out = {"question": question, "route": route, "routing": routing, "answer": None, "sql_result": None,
                "rag_result": None, "sources": []}
@@ -427,6 +430,12 @@ class Assistant:
         out["sub_questions"] = parts
         if route in ("sql", "hybrid"):
             out["sql_result"] = self.structured.ask(parts["sql"])
+        if route == "sql" and routing.get("method") == "llm" and not self._sql_ok(out["sql_result"]):
+            # Safety net for LLM routing only: the rules would have used the documents, so if the data
+            # gives no answer the document pipeline (with its own citation checks) answers instead.
+            out["routing"] = routing = {**routing, "sql_fallback_to_document": True,
+                                        "reason": routing["reason"] + " The data gave no answer, so the documents were searched."}
+            route = out["route"] = "document"
         if route in ("document", "hybrid"):
             if self.rag_answer is None:
                 out["rag_result"] = {"answer": ABSTENTION, "validation": {"overall_status": "ABSTAINED"}, "citations": []}

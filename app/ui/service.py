@@ -21,6 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from app.structured.engine import ABSTENTION, Assistant, StructuredQA, document_vocabulary
+from app.structured.llm_router import LLMRouter, document_profiles
 
 from app.ui.config import DETERMINISTIC_OPTIONS, AppConfig, redact_url
 from app.ui.datasets import DatasetError, DatasetManager
@@ -117,6 +118,13 @@ class InsightService:
             self.config.generation_options = dict(DETERMINISTIC_OPTIONS) if deterministic else {}
             if self._rag is not None and hasattr(self._rag, "generator"):
                 self._rag.generator.options = dict(self.config.generation_options) or None
+
+    def set_llm_router(self, enabled: bool) -> None:
+        with self._lock:
+            self.config.llm_router = bool(enabled)
+
+    def _documents_profile(self) -> list[dict]:
+        return document_profiles(self._rag.retriever.chunks) if self._rag is not None else []
 
     # ------------------------------------------------------------------ components
     def _open_store(self):
@@ -259,7 +267,8 @@ class InsightService:
                 if self._rag is None:
                     self._build_rag()
                 vocab = document_vocabulary(self._rag.retriever.chunks) if self._rag is not None else set()
-                assistant = Assistant(self.structured, self._rag_answer, vocab)
+                router = LLMRouter(self._complete, self._documents_profile) if self.config.llm_router else None
+                assistant = Assistant(self.structured, self._rag_answer, vocab, llm_router=router)
                 result = assistant.ask(question)
                 elapsed = time.perf_counter() - started
                 log.info("Answered question (route=%s, chars=%d, %.1fs)", result.get("route"), len(question), elapsed)

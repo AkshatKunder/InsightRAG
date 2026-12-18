@@ -59,12 +59,14 @@ class AppConfig:
     max_dataset_mb: int = MAX_FILE_BYTES // (1024 * 1024)
     deterministic: bool = True
     generation_options: dict = field(default_factory=lambda: dict(DETERMINISTIC_OPTIONS))
+    llm_router: bool = False  # INSIGHTRAG_LLM_ROUTER: ask the LLM when the routing rules find no signal
 
     @classmethod
     def from_env(cls, load_dotenv: bool = True) -> "AppConfig":
         if load_dotenv:
             _load_dotenv()
         deterministic = _env("INSIGHTRAG_DETERMINISTIC", "1").lower() not in ("0", "false", "no", "off")
+        llm_router = _env("INSIGHTRAG_LLM_ROUTER", "0").lower() in ("1", "true", "yes", "on")
         vector_db = resolve_backend(os.environ.get("VECTOR_DB", ""))  # raises VectorBackendError if unknown
         return cls(
             documents_dir=Path(_env("INSIGHTRAG_DOCUMENTS_DIR", "data/documents")),
@@ -80,6 +82,7 @@ class AppConfig:
                                MAX_FILE_BYTES // (1024 * 1024)),  # never above the ingestion limit
             deterministic=deterministic,
             generation_options=dict(DETERMINISTIC_OPTIONS) if deterministic else {},
+            llm_router=llm_router,
         )
 
     @property
@@ -100,4 +103,5 @@ class AppConfig:
                 "Structured database (SQLite)": str(self.db_path), "Dataset uploads": str(self.dataset_upload_dir),
                 "Ollama model": self.model, "Ollama host": redact_url(self.ollama_host),
                 "Max PDF size": f"{self.max_pdf_mb} MB", "Max dataset size": f"{self.max_dataset_mb} MB",
-                "Generation": "deterministic (temperature 0, seed 42)" if self.deterministic else "Ollama defaults"}
+                "Generation": "deterministic (temperature 0, seed 42)" if self.deterministic else "Ollama defaults",
+                "Routing (INSIGHTRAG_LLM_ROUTER)": "rules + LLM fallback" if self.llm_router else "rules only"}

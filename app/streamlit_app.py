@@ -127,6 +127,11 @@ def sidebar(service: InsightService, store: ConversationStore, health) -> None:
             deterministic = st.toggle("Deterministic generation (temperature 0, seed 42)", value=service.config.deterministic)
             if deterministic != service.config.deterministic:
                 service.set_deterministic(deterministic)
+            llm_router = st.toggle("LLM routing fallback", value=service.config.llm_router,
+                                   help="When the routing rules find no reference to the data or the report, "
+                                        "the local model chooses documents, data or both (one extra model call).")
+            if llm_router != service.config.llm_router:
+                service.set_llm_router(llm_router)
             st.session_state["debug"] = st.toggle("Show routing details", value=st.session_state.get("debug", False))
             c1, c2 = st.columns(2)
             if c1.button("Re-check", width="stretch"):
